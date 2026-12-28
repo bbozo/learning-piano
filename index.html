@@ -29,7 +29,7 @@ button[aria-pressed=true]{background:var(--now);color:var(--on);border-color:var
 #page .hl{position:absolute;background:var(--wash);border-radius:6px;pointer-events:none}
 #cursor{position:absolute;width:14px;border-radius:7px;background:var(--now);opacity:.28;pointer-events:none;left:0;top:0;will-change:transform}
 #svg{position:relative;cursor:pointer}#svg text{text-rendering:geometricPrecision;font-family:Sheet,Times,"Liberation Serif",serif}
-g.note.on .notehead{fill:var(--now);transform-box:fill-box;transform-origin:center;transform:scale(1.45)}
+g.note.on .notehead,g.note.sel .notehead{fill:var(--now)}
 g.note.off,g.chord.off>.stem{opacity:.22}g.note.gone{visibility:hidden}
 #roll{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #msg{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:var(--card);gap:8px}
@@ -65,7 +65,6 @@ dialog input[type=text],dialog input[type=number]{min-height:44px;border:1px sol
 #card{position:fixed;z-index:6;width:252px;padding:12px 14px;border-radius:14px;background:var(--bg);border:2px solid var(--c,var(--line));box-shadow:0 6px 24px #0005;font-size:15px;line-height:1.35}
 #cardX{position:absolute;top:0;right:0;border:0;background:none;width:44px;height:44px;font-size:24px;padding:0}
 #card .name{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding-right:34px}#card b{font-size:30px;line-height:1.1}#card svg{display:block;width:100%;margin:8px 0 6px}#card .dim{font-size:14px}
-g.note.sel .notehead{fill:var(--now);stroke:var(--now);stroke-width:90px;transform-box:fill-box;transform-origin:center;transform:scale(1.5)}
 .icon{flex:none;width:44px;padding:0;display:grid;place-content:center}
 #tools{display:grid;gap:10px;margin-top:12px}#tools .row{flex-wrap:wrap;margin:0}#tools .set{flex:1 1 200px;max-width:none}#tools .row>button{flex:1 1 auto}
 #dMenu{width:min(720px,calc(100vw - 24px))}
