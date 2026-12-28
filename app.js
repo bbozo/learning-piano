@@ -284,8 +284,8 @@ function tidy() {
       if (down) verses.forEach(g => g.setAttribute('transform', `translate(0 ${down / g.getScreenCTM().d})`));
     }
     for (const q of ['g.harm > text', NAMES]) for (const row of rows(all(q))) setLine(row, right);
-    for (const g of all('g.reh')) { // a boxed name at the end of the line stays on the screen
-      const r = g.getBoundingClientRect(), p = $('page').getBoundingClientRect(), by = r.right > p.right - 4 ? p.right - 4 - r.right : r.left < p.left + 4 ? p.left + 4 - r.left : 0;
+    for (const g of all('g.reh')) { // a boxed name at either end of the line stays inside the picture, frame and all
+      const r = g.getBoundingClientRect(), p = [...$('svg').children].find(e => e.contains(g)).getBoundingClientRect(), by = r.right > p.right - 2 ? p.right - 2 - r.right : r.left < p.left + 2 ? p.left + 2 - r.left : 0;
       if (by) g.setAttribute('transform', `translate(${by / g.getScreenCTM().a} 0)`);
     }
     // A section name gives way to a chord, and a bar number to both: to the left, where there is room over the clef.
