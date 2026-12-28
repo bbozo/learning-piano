@@ -466,7 +466,7 @@ const LENGTH = { whole: 'Whole note', half: 'Half note', quarter: 'Quarter note'
 const needsCard = () => small || !shownKeys();
 const cardAt = { left: false, low: true }; // the side of the screen it stands on
 let fromTop = 0; // which note of a chord it follows, counted from the highest
-function explain(n, e) { // paused: only shows the note, and play starts there; playing: goes on from the note, and the card goes along
+function explain(n, e) { // paused: shows the note and sounds it once, and play starts there; playing: goes on from the note, and the card goes along
   closeCard(); seekNote(n);
   if (!document.body.classList.contains('idle')) wakeUi();
   picked = n; clearTimeout(cardTimer);
@@ -476,6 +476,7 @@ function explain(n, e) { // paused: only shows the note, and play starts there; 
     cardAt.left = e.clientX >= innerWidth / 2; cardAt.low = view === 'sheet' || e.clientY < r.top + r.height / 2; // the other side, so that the notes around stay in sight; upright under the line that plays, which goes to the top
     showCard(n);
   } else if (playing) cardTimer = setTimeout(closeCard, 5000); else pressed = n.midi + S.pitch;
+  if (!playing) audio().then(() => { if (picked === n && !playing) strike(n.midi + S.pitch, ctx.currentTime + 0.01, 1.2, master); }).catch(() => {});
   sheetIds.get(n.id)?.classList.add('sel'); dirty = true;
 }
 function follow(p) { // the card shows the note that its voice is playing now
