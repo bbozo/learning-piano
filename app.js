@@ -130,21 +130,27 @@ function nearestTime(found) {
 }
 function seekBar(bar, inside = 0) {
   let k = tl.bars.findIndex(b => b.bar === bar);
+  if (k < 0 && S.list.length) return; // an order put together by hand is not given up for a tap beside it
   if (k < 0) { S.from = 0; S.to = score.bars.length - 1; retime(); k = tl.bars.findIndex(b => b.bar === bar); }
   k = nearestTime(tl.bars.flatMap((b, i) => b.bar === bar ? [i] : []));
   resync(tl.bars[k].t + clamp(inside, 0, tl.bars[k].d - 0.001), true);
 }
+function stepBar(d) { // one bar on or back; in an order put together by hand, the one that is played next
+  const k = barIndex(pos()); if (S.list.length) resync(tl.bars[clamp(k + d, 0, tl.bars.length - 1)].t, true); else seekBar(clamp(tl.bars[k].bar + d, 0, score.bars.length - 1));
+}
 function seekNote(n) {
   const found = (n.rest ? tl.rests : tl.notes).filter(x => x.id === n.id);
+  if (!found.length && S.list.length) return;
   if (!found.length) { S.from = 0; S.to = score.bars.length - 1; retime(); return seekNote(n); } // outside the chosen bars: back to the whole piece
   const k = nearestTime(found.map(x => x.oi)); resync(found.find(x => x.oi === k).t, true);
 }
 function retime() { // the bars to play changed
-  const old = tl && tl.bars[barIndex(pos())], p = tl ? pos() : 0, full = S.from === 0 && S.to === score.bars.length - 1;
-  let order = full ? score.order : score.bars.map((_, i) => ({ bar: i, pass: (score.form && S.verse) || 1 })).slice(S.from, S.to + 1);
-  if (score.strophic) order = (S.verse ? [S.verse] : score.verses).flatMap((v, part) => order.map(o => ({ ...o, pass: v, part }))); // sung once per verse
+  const old = tl && tl.bars[barIndex(pos())], p = tl ? pos() : 0, parts = S.list.length ? S.list : [{ from: S.from, to: S.to, verse: S.verse }];
+  let order = isPart() ? parts.flatMap((x, part) => score.bars.map((_, i) => ({ bar: i, pass: (score.form && x.verse) || 1, part })).slice(x.from, x.to + 1)) : score.order;
+  if (score.strophic) order = (S.verse ? [S.verse] : score.verses).flatMap((v, part) => order.map(o => ({ ...o, pass: v, part: part * parts.length + (o.part || 0) }))); // sung once per verse
   tl = Music.timeline(score, order);
-  let k = old ? tl.bars.findIndex(b => b.bar === old.bar && b.pass === old.pass) : -1;
+  let k = old ? tl.bars.findIndex(b => b.bar === old.bar && b.pass === old.pass && b.part === old.part) : -1;
+  if (k < 0 && old) k = tl.bars.findIndex(b => b.bar === old.bar && b.pass === old.pass);
   if (k < 0 && old) k = tl.bars.findIndex(b => b.bar === old.bar);
   resync(k >= 0 ? tl.bars[k].t + p - old.t : 0, true);
   lyricLine = null; dirty = true; drawBars(); shade(); labels(); save();
@@ -167,9 +173,9 @@ function labels() {
   const bpm = tl.bars[barIndex(pos())].bpm;
   $('speed').replaceChildren(S.speed + '%', el('small', { textContent: Math.round(bpm * S.speed / 100) + ' bpm' }));
   $('pitch').replaceChildren(keyName(), el('small', { textContent: S.pitch ? (S.pitch > 0 ? 'up ' : 'down ') + Math.abs(S.pitch) : 'original' }));
-  const part = S.from > 0 || S.to < score.bars.length - 1, no = i => score.bars[i].no;
+  const part = isPart(), no = i => score.bars[i].no;
   $('loop').setAttribute('aria-pressed', S.loop);
-  $('loop').textContent = part ? (S.loop ? 'Loop ' : 'Bars ') + no(S.from) + '–' + no(S.to) : S.loop ? 'Loop all' : 'Loop';
+  $('loop').textContent = S.list.length ? (S.loop ? 'Loop ' : '') + S.list.length + ' parts' : part ? (S.loop ? 'Loop ' : 'Bars ') + no(S.from) + '–' + no(S.to) : S.loop ? 'Loop all' : 'Loop';
   $('click').setAttribute('aria-pressed', S.click);
   $('loopOn').checked = S.loop; $('ramp').checked = S.ramp; $('countIn').checked = S.countIn; $('loopCount').checked = S.loopCount;
   $('aNow').replaceChildren('Bar ' + no(S.from), el('small', { textContent: 'start' })); $('bNow').replaceChildren('Bar ' + no(S.to), el('small', { textContent: 'end' }));
@@ -351,8 +357,8 @@ function paint() {
 }
 function shade() {
   $('page').querySelectorAll('.hl').forEach(x => x.remove());
-  if (!score || (S.from === 0 && S.to === score.bars.length - 1)) return;
-  for (let i = S.from; i <= S.to; i++) { const b = barBoxes[i]; if (!b) continue; const d = el('div', { className: 'hl' }); Object.assign(d.style, { left: b.x + 'px', top: b.y - 10 + 'px', width: b.w + 'px', height: b.h + 20 + 'px' }); $('page').prepend(d); }
+  if (!score || !isPart()) return;
+  for (let i = 0; i < score.bars.length; i++) { const b = barBoxes[i]; if (!b || !chosen(i)) continue; const d = el('div', { className: 'hl' }); Object.assign(d.style, { left: b.x + 'px', top: b.y - 10 + 'px', width: b.w + 'px', height: b.h + 20 + 'px' }); $('page').prepend(d); }
 }
 $('svg').onclick = e => {
   if (!score || small || noteAt(e)) return; // a note plays from itself; on a phone on its side other taps show or hide the controls
@@ -543,14 +549,14 @@ function words(p) {
     const has = k => tl.notes.some(n => n.voice === k && n.lyric), v = score.voices.find(x => S.v[x.key].on && has(x.key)) || score.voices.find(x => has(x.key));
     lyricLine = v ? tl.notes.filter(n => n.voice === v.key && n.lyric) : []; lyricKey = '';
   }
-  const here = tl.bars[barIndex(p)], now = here.pass, whole = S.from === 0 && S.to === score.bars.length - 1;
+  const here = tl.bars[barIndex(p)], now = here.pass, whole = !isPart();
   const line = lyricLine.filter(x => tl.bars[x.oi].part === here.part); // one verse or part at a time
   let i = -1; while (i + 1 < line.length && line[i + 1].t <= p + 0.02) i++;
   const key = [i, now, here.part, here.bar, S.verse, W.clientWidth].join(); if (key === lyricKey) return; lyricKey = key;
   if (score.strophic) { $('verse').replaceChildren(S.verse ? 'Verse ' + S.verse : 'All verses', el('small', { textContent: S.verse ? 'only' : 'now ' + now })); dimVerses(now); }
   if (score.form) { // where we are in the song
-    const f = whole ? score.form[here.part] : null, s = score.sections.find(x => here.bar >= x.from && here.bar <= x.to && x.verse === now);
-    $('verse').replaceChildren(f ? f.name : s ? s.name : 'Bar ' + score.bars[here.bar].no, el('small', { textContent: f ? here.part + 1 + ' of ' + score.form.length : 'chosen bars' })); dimVerses(now);
+    const f = whole ? score.form[here.part] : S.list[here.part], s = score.sections.find(x => here.bar >= x.from && here.bar <= x.to && x.verse === now);
+    $('verse').replaceChildren(f ? f.name : s ? s.name : 'Bar ' + score.bars[here.bar].no, el('small', { textContent: f ? here.part + 1 + ' of ' + (whole ? score.form : S.list).length : 'chosen bars' })); dimVerses(now);
   }
   if (!line.length) { W.replaceChildren(el('span', { className: 'past', textContent: score.bars[here.bar].verses && now > score.bars[here.bar].verses ? 'The score has no words for verse ' + now : '' })); return; }
   const n = Math.max(6, Math.floor(W.clientWidth / 45)), a = Math.floor(Math.max(0, i) / n) * n;
@@ -566,7 +572,7 @@ $('verse').onclick = () => { if (score.form) return $('loop').click(); const v =
 function drawBars() {
   const n = score.bars.length, from = new Set([...score.sections, ...marks].map(s => s.from));
   $('bars').classList.toggle('many', n > 60);
-  $('bars').replaceChildren(...score.bars.map((_, i) => el('i', { className: (i >= S.from && i <= S.to ? 'in ' : '') + (from.has(i) && i ? 'mark' : '') })), el('div', { id: 'head' }));
+  $('bars').replaceChildren(...score.bars.map((_, i) => el('i', { className: (chosen(i) ? 'in ' : '') + (from.has(i) && i ? 'mark' : '') })), el('div', { id: 'head' }));
 }
 {
   const B = $('bars'); let a = null, moved = false;
@@ -575,22 +581,41 @@ function drawBars() {
   B.onpointermove = e => { if (!a) return; if (Math.abs(e.clientX - a.px) > 10) moved = true; if (moved) { const [f, t] = [Math.floor(a.x), Math.floor(at(e))].sort((x, y) => x - y); a.f = f; a.t = t; B.querySelectorAll('i').forEach((c, i) => c.classList.toggle('in', i >= f && i <= t)); } };
   B.onpointerup = e => { if (!a) return; const s = a; a = null; if (moved) select(s.f, s.t, 0, true); else { const x = at(e), i = Math.floor(x), b = tl.bars.find(b => b.bar === i); seekBar(i, b ? (x - i) * b.d : 0); } };
   B.onpointercancel = () => { a = null; drawBars(); };
-  B.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d || !score) return; e.preventDefault(); e.stopPropagation(); seekBar(clamp(tl.bars[barIndex(pos())].bar + d, 0, score.bars.length - 1)); };
+  B.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d || !score) return; e.preventDefault(); e.stopPropagation(); stepBar(d); };
 }
-const isPart = () => S.from > 0 || S.to < score.bars.length - 1;
+// What to play: the whole piece, a run of bars (S.from to S.to), or two and more parts in an order of one's own (S.list).
+const isPart = () => S.list.length > 0 || S.from > 0 || S.to < score.bars.length - 1;
+const chosen = i => S.list.length ? S.list.some(x => i >= x.from && i <= x.to) : i >= S.from && i <= S.to;
+function playList(list, start) {
+  if (list.length < 2) { const x = list[0]; return x ? select(x.from, x.to, x.verse) : select(0, score.bars.length - 1); }
+  if (!isPart()) S.loop = true;
+  S.list = list; S.from = list[0].from; S.to = list[0].to; retime(); drawSecs(); if (start) resync(0, true);
+}
+function addParts(parts) { // after what is chosen now; with nothing chosen it is the first
+  if (!isPart()) { playList(parts); return resync(0, true); }
+  const same = score.sections.find(s => s.from === S.from && s.to === S.to && (!s.verse || s.verse === (S.verse || 1))), no = i => score.bars[i].no;
+  const now = S.list.length ? S.list : [{ name: same?.name || marks.find(m => !m.list && m.from === S.from && m.to === S.to)?.name || (S.from === S.to ? 'Bar ' + no(S.from) : 'Bars ' + no(S.from) + '–' + no(S.to)), from: S.from, to: S.to, ...(score.form ? { verse: S.verse || 1 } : {}) }];
+  playList([...now, ...parts]);
+}
 function select(f, t, verse, loop) { // going from the whole piece to a part of it turns the repeat on, going back turns it off; within a part the tick stays as it is
-  const was = isPart(); if (verse) S.verse = verse;
+  const was = isPart(); S.list = []; if (verse) S.verse = verse;
   S.from = clamp(f, 0, score.bars.length - 1); S.to = clamp(t, S.from, score.bars.length - 1);
   S.loop = loop ?? (isPart() === was ? S.loop : isPart()); retime(); drawSecs();
 }
 function drawSecs() {
   const asides = [...score.doc.querySelector('part').children].map(m => m.querySelector('direction-type > words')?.textContent.match(ASIDE)?.[2]);
-  const last = score.bars.length - 1, row = (name, f, t, del, verse) => {
-    const b = el('button', { className: 'item', onclick: () => { select(f, t, verse); resync(0, true); } }, name + ' ', el('span', { className: 'dim', textContent: (f === 0 && t === last ? '' : f === t ? 'bar ' + score.bars[f].no : 'bars ' + score.bars[f].no + '–' + score.bars[t].no) + (name !== 'Whole piece' && asides[f] ? ', ' + asides[f] : '') }));
-    b.setAttribute('aria-pressed', S.from === f && S.to === t && (!verse || (S.verse || 1) === verse)); if (b.getAttribute('aria-pressed') === 'true') b.lastChild.style.color = 'inherit';
-    return el('div', { className: 'row' }, b, ...(del ? [el('button', { textContent: 'Remove', onclick: del })] : []));
+  const last = score.bars.length - 1, no = i => score.bars[i].no, one = x => ({ name: x.name, from: x.from, to: x.to, ...(x.verse ? { verse: x.verse } : {}) });
+  const row = (x, del) => {
+    const all = x.from === 0 && x.to === last && !x.verse && !x.list, dim = x.list ? x.list.map(p => p.name).join(', ') : all ? '' : (x.from === x.to ? 'bar ' + no(x.from) : 'bars ' + no(x.from) + '–' + no(x.to)) + (asides[x.from] ? ', ' + asides[x.from] : '');
+    const b = el('button', { className: 'item', onclick: () => { x.list ? playList(x.list, true) : (select(x.from, x.to, x.verse), resync(0, true)); } }, x.name + ' ', el('span', { className: 'dim', textContent: dim }));
+    const on = x.list ? JSON.stringify(x.list) === JSON.stringify(S.list) : !S.list.length && S.from === x.from && S.to === x.to && (!x.verse || (S.verse || 1) === x.verse);
+    b.setAttribute('aria-pressed', on); if (on) b.lastChild.style.color = 'inherit';
+    const plus = el('button', { className: 'icon', textContent: '+', onclick: () => addParts(x.list || [one(x)]) }); plus.setAttribute('aria-label', 'Add ' + x.name + ' to the order');
+    return el('div', { className: 'row' }, b, ...(all ? [] : [plus]), ...(del ? [el('button', { textContent: 'Remove', onclick: del })] : []));
   };
-  $('secs').replaceChildren(row('Whole piece', 0, last), ...score.sections.map(s => row(s.name, s.from, s.to, null, s.verse)), ...marks.map((m, i) => row(m.name, m.from, m.to, () => { marks = marks.filter((_, j) => j !== i); saveMarks(); })));
+  $('order').hidden = !S.list.length; $('bounds').hidden = !!S.list.length;
+  $('parts').replaceChildren(...S.list.map((x, i) => { const b = el('button', { textContent: i + 1 + '. ' + x.name + ' ×', onclick: () => playList(S.list.filter((_, j) => j !== i)) }); b.setAttribute('aria-label', 'Take ' + x.name + ' out, place ' + (i + 1)); return b; }));
+  $('secs').replaceChildren(row({ name: 'Whole piece', from: 0, to: last }), ...score.sections.map(s => row(s)), ...marks.map((m, i) => row(m, () => { marks = marks.filter((_, j) => j !== i); saveMarks(); })));
 }
 function saveMarks() {
   store.set('m:' + songId, marks); drawSecs(); drawBars();
@@ -709,16 +734,17 @@ async function open(item) {
     $('about').textContent = own.about || '';
   } catch (e) { console.error(e); if (!score) note('This song could not be opened.'); throw e; }
   const old = store.get('s:' + songId, {}), last = score.bars.length - 1;
-  S = { speed: 100, pitch: 0, loop: false, click: false, countIn: false, ramp: false, loopCount: true, verse: 0, from: 0, to: last, ...old, v: {} };
+  S = { speed: 100, pitch: 0, loop: false, click: false, countIn: false, ramp: false, loopCount: true, list: [], verse: 0, from: 0, to: last, ...old, v: {} };
   if (!score.verses.includes(S.verse)) S.verse = 0;
   S.to = clamp(S.to, 0, last); S.from = clamp(S.from, 0, S.to);
+  if (!S.list.every(x => x.from >= 0 && x.from <= x.to && x.to <= last)) S.list = [];
   if (!S.parts) { S.parts = 1; if (isPart()) S.loop = true; } // bars chosen before a part repeated by itself
   for (const v of score.voices) S.v[v.key] = { on: true, show: true, vol: 1, ...(old.v || {})[v.key] };
   marks = store.get('m:' + songId, []); voiceGain.forEach(g => g.disconnect()); voiceGain.clear(); voices();
   rest = 0; tl = null; sheetIds.clear(); barBoxes = []; posMap = []; $('svg').replaceChildren(); $('sheet').scrollTop = 0; lastTop = null;
   $('title').textContent = score.title; store.set('last', songId);
   retime(); drawVoices(); drawSecs(); dirty = true; $('msg').hidden = view !== 'sheet' || !!tk; engrave();
-  if (db) db.doc('marks/' + songId).get().then(s => { if (no === loadNo && s.exists) { marks = [...(s.data().sections || [])].filter(m => m.from <= m.to && m.to <= last); store.set('m:' + songId, marks); drawSecs(); drawBars(); } }).catch(() => {});
+  if (db) db.doc('marks/' + songId).get().then(s => { if (no === loadNo && s.exists) { marks = [...(s.data().sections || [])].filter(m => [m, ...(m.list || [])].every(x => x.from <= x.to && x.to <= last)); store.set('m:' + songId, marks); drawSecs(); drawBars(); } }).catch(() => {});
 }
 // Outside Claude there is no database: the added songs stay in this browser.
 function keep() { try { localStorage.setItem('pp:library', JSON.stringify(library.map(({ id, title, gz }) => ({ id, title, gz })))); return true; } catch { return false; } }
@@ -778,13 +804,14 @@ $('loopCount').onchange = e => { S.loopCount = e.target.checked; labels(); save(
 $('countIn').onchange = e => { S.countIn = e.target.checked; labels(); save(); };
 $('aDown').onclick = () => select(S.from - 1, S.to); $('aUp').onclick = () => select(Math.min(S.from + 1, S.to), S.to);
 $('bDown').onclick = () => select(S.from, Math.max(S.to - 1, S.from)); $('bUp').onclick = () => select(S.from, S.to + 1);
-$('saveSec').onclick = () => { marks = [...marks, { name: $('secName').value.trim() || 'My bars', from: S.from, to: S.to }]; $('secName').value = ''; saveMarks(); };
+$('saveSec').onclick = () => { marks = [...marks, { name: $('secName').value.trim() || (S.list.length ? 'My order' : 'My bars'), from: S.from, to: S.to, ...(S.list.length ? { list: S.list } : {}) }]; $('secName').value = ''; saveMarks(); };
+$('orderX').onclick = () => { playList([]); resync(0, true); };
 $('allOn').onclick = () => { score.voices.forEach(v => Object.assign(S.v[v.key], { on: true, show: true })); changed(true); };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 document.querySelectorAll('dialog').forEach(d => d.onclick = e => { if (e.target === d) d.close(); });
 document.addEventListener('keydown', e => {
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || document.querySelector('dialog[open]') || !score || e.ctrlKey || e.metaKey || e.altKey) return;
-  const f = { ' ': () => { playing ? stop() : play(); }, f: () => $('full').click(), ArrowLeft: () => seekBar(Math.max(0, tl.bars[barIndex(pos())].bar - 1)), ArrowRight: () => seekBar(Math.min(score.bars.length - 1, tl.bars[barIndex(pos())].bar + 1)), ArrowUp: () => speed(S.speed + 5), ArrowDown: () => speed(S.speed - 5), l: () => { S.loop = !S.loop; labels(); save(); }, m: () => $('click').click() }[e.key];
+  const f = { ' ': () => { playing ? stop() : play(); }, f: () => $('full').click(), ArrowLeft: () => stepBar(-1), ArrowRight: () => stepBar(1), ArrowUp: () => speed(S.speed + 5), ArrowDown: () => speed(S.speed - 5), l: () => { S.loop = !S.loop; labels(); save(); }, m: () => $('click').click() }[e.key];
   if (f) { e.preventDefault(); f(); }
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && playing) stop(); });
