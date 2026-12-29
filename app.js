@@ -559,11 +559,16 @@ function drawBars() {
   const at = e => { const r = B.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, 0.9999) * score.bars.length; };
   B.onpointerdown = e => { if (!score) return; a = { x: at(e), px: e.clientX }; moved = false; B.setPointerCapture(e.pointerId); };
   B.onpointermove = e => { if (!a) return; if (Math.abs(e.clientX - a.px) > 10) moved = true; if (moved) { const [f, t] = [Math.floor(a.x), Math.floor(at(e))].sort((x, y) => x - y); a.f = f; a.t = t; B.querySelectorAll('i').forEach((c, i) => c.classList.toggle('in', i >= f && i <= t)); } };
-  B.onpointerup = e => { if (!a) return; const s = a; a = null; if (moved) { S.loop = true; select(s.f, s.t); } else { const x = at(e), i = Math.floor(x), b = tl.bars.find(b => b.bar === i); seekBar(i, b ? (x - i) * b.d : 0); } };
+  B.onpointerup = e => { if (!a) return; const s = a; a = null; if (moved) select(s.f, s.t, 0, true); else { const x = at(e), i = Math.floor(x), b = tl.bars.find(b => b.bar === i); seekBar(i, b ? (x - i) * b.d : 0); } };
   B.onpointercancel = () => { a = null; drawBars(); };
   B.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d || !score) return; e.preventDefault(); e.stopPropagation(); seekBar(clamp(tl.bars[barIndex(pos())].bar + d, 0, score.bars.length - 1)); };
 }
-function select(f, t, verse) { if (verse) S.verse = verse; S.from = clamp(f, 0, score.bars.length - 1); S.to = clamp(t, S.from, score.bars.length - 1); retime(); drawSecs(); }
+const isPart = () => S.from > 0 || S.to < score.bars.length - 1;
+function select(f, t, verse, loop) { // going from the whole piece to a part of it turns the repeat on, going back turns it off; within a part the tick stays as it is
+  const was = isPart(); if (verse) S.verse = verse;
+  S.from = clamp(f, 0, score.bars.length - 1); S.to = clamp(t, S.from, score.bars.length - 1);
+  S.loop = loop ?? (isPart() === was ? S.loop : isPart()); retime(); drawSecs();
+}
 function drawSecs() {
   const asides = [...score.doc.querySelector('part').children].map(m => m.querySelector('direction-type > words')?.textContent.match(ASIDE)?.[2]);
   const last = score.bars.length - 1, row = (name, f, t, del, verse) => {
@@ -693,6 +698,7 @@ async function open(item) {
   S = { speed: 100, pitch: 0, loop: false, click: false, countIn: false, ramp: false, verse: 0, from: 0, to: last, ...old, v: {} };
   if (!score.verses.includes(S.verse)) S.verse = 0;
   S.to = clamp(S.to, 0, last); S.from = clamp(S.from, 0, S.to);
+  if (!S.parts) { S.parts = 1; if (isPart()) S.loop = true; } // bars chosen before a part repeated by itself
   for (const v of score.voices) S.v[v.key] = { on: true, show: true, vol: 1, ...(old.v || {})[v.key] };
   marks = store.get('m:' + songId, []); voiceGain.forEach(g => g.disconnect()); voiceGain.clear(); voices();
   rest = 0; tl = null; sheetIds.clear(); barBoxes = []; posMap = []; $('svg').replaceChildren(); $('sheet').scrollTop = 0; lastTop = null;
