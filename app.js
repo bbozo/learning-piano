@@ -86,10 +86,11 @@ function pump() {
   }
   while (segs.length > 1 && segs[1].at <= now - 1) segs.shift();
 }
-async function play() {
+let counted = null; // the count before the music: the beats { at, k } and when the music starts
+async function play(count = S.countIn, held = false) {
   if (!score) return;
   const no = ++startNo;
-  $('play').disabled = true;
+  $('play').disabled = !held; // a button that goes off under the finger does not tell when it is let go
   try { await audio(); } catch { ctx = null; note('The piano sound did not load. Check the connection and press play again.'); $('play').disabled = false; return; }
   $('play').disabled = false;
   if (no !== startNo || playing) return;
@@ -97,18 +98,25 @@ async function play() {
   const bar = tl.bars[barIndex(rest)], sp = S.speed / 100;
   let at = ctx.currentTime + 0.08;
   segs = [];
-  if (S.countIn) { const b = bar.unit * 60 / bar.bpm / sp; for (let k = 0; k < bar.beats; k++) tick(at + k * b, !k); at += bar.beats * b; }
+  counted = null;
+  if (count) { // one bar, or two short ones, on the beats of the bar: from the third beat it counts 3 4 1 2
+    const b = bar.unit * 60 / bar.bpm / sp, from = bar.lead + (rest - bar.t) / sp / b, n = bar.beats < 3 ? 4 : bar.beats, beats = [];
+    for (let k = Math.ceil(from - n - 1e-3); k < from - 1e-3; k++) beats.push(k);
+    const first = beats[0]; counted = { beats: beats.map(k => ({ at: at + (k - first) * b, k: (k % bar.beats + bar.beats) % bar.beats })) };
+    for (const c of counted.beats) tick(c.at, !c.k);
+    counted.end = at += (from - first) * b;
+  }
   begin(rest, at); playing = true; lastTop = null; pump(); timer = setInterval(pump, 30); labels();
 }
 function stop() {
   startNo++;
   if (!playing) return;
 
-  rest = pos(); playing = false; clearInterval(timer); hush(true); segs = []; labels();
+  rest = pos(); playing = false; counted = null; clearInterval(timer); hush(true); segs = []; labels();
 }
 function resync(p = pos(), all = false) { // after a change of speed, position or bars
   if (!playing) { rest = p; closeCard(); return; }
-  hush(all); segs = []; begin(p, ctx.currentTime + 0.03); pump();
+  hush(all); counted = null; segs = []; begin(p, ctx.currentTime + 0.03); pump();
 }
 const barIndex = p => { let l = 0; const b = tl.bars; let h = b.length - 1; while (l < h) { const m = l + h + 1 >> 1; b[m].t <= p + 1e-4 ? l = m : h = m - 1; } return l; };
 // Of the places where something is played: this time through the song, else the next one, else the first.
@@ -151,14 +159,14 @@ const pitchName = m => SH((flats() ? Music.FLAT : Music.SHARP)[m % 12]);
 function labels() {
   if (!score) return;
   $('play').innerHTML = playing ? '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4 2h4v16H4zM12 2h4v16h-4z"/></svg>' : '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4 1.500v17L18 10z"/></svg>';
-  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); $('play').title = playing ? '' : 'Hold to count in first';
   const bpm = tl.bars[barIndex(pos())].bpm;
   $('speed').replaceChildren(S.speed + '%', el('small', { textContent: Math.round(bpm * S.speed / 100) + ' bpm' }));
   $('pitch').replaceChildren(keyName(), el('small', { textContent: S.pitch ? (S.pitch > 0 ? 'up ' : 'down ') + Math.abs(S.pitch) : 'original' }));
   const part = S.from > 0 || S.to < score.bars.length - 1, no = i => score.bars[i].no;
   $('loop').setAttribute('aria-pressed', S.loop);
   $('loop').textContent = part ? (S.loop ? 'Loop ' : 'Bars ') + no(S.from) + '–' + no(S.to) : S.loop ? 'Loop all' : 'Loop';
-  $('click').setAttribute('aria-pressed', S.click); $('lamps').hidden = !S.click && !S.countIn;
+  $('click').setAttribute('aria-pressed', S.click);
   $('loopOn').checked = S.loop; $('ramp').checked = S.ramp; $('countIn').checked = S.countIn;
   $('aNow').replaceChildren('Bar ' + no(S.from), el('small', { textContent: 'start' })); $('bNow').replaceChildren('Bar ' + no(S.to), el('small', { textContent: 'end' }));
   $('view').textContent = view === 'sheet' ? 'Falling notes' : 'Sheet music';
@@ -593,14 +601,15 @@ function frame() {
   if (picked && playing && !$('card').hidden) follow(p);
   if (view === 'sheet') moveCursor(p); else if (playing || dirty || p !== frame.p) drawRoll(p);
   if (p !== frame.p || dirty) { const b = tl.bars[barIndex(p)]; $('head').style.left = (b.bar + (p - b.t) / b.d) / score.bars.length * 100 + '%'; $('bars').setAttribute('aria-valuetext', 'Bar ' + score.bars[b.bar].no); words(p); }
-  if (S.click || S.countIn) lamps(p);
+  if (counted && ctx.currentTime >= counted.end) counted = null;
+  $('lamps').hidden = !S.click && !S.countIn && !counted; if (!$('lamps').hidden) lamps(p);
   frame.p = p; dirty = false;
 }
 function lamps(p) {
   const b = tl.bars[barIndex(p)]; let beat = -1;
   if (playing) {
-    const s = segAt(ctx.currentTime), before = s.at - ctx.currentTime, u = b.unit * 60 / b.bpm / s.speed;
-    if (before > 0 && S.countIn) { const k = b.beats - before / u; if (k >= 0 && k % 1 < 0.35) beat = Math.floor(k); }
+    const now = ctx.currentTime, s = segAt(now);
+    if (counted) { const c = counted.beats.findLast(c => c.at <= now); if (c && now - c.at < 0.14) beat = c.k; }
     else if (S.click) { const c = tl.clicks[lower(tl.clicks, p + 0.001) - 1]; if (c && (p - c.t) / s.speed < 0.14) beat = c.beat; }
   }
   const k = b.beats + ':' + beat; if (k === lastLamp) return; lastLamp = k;
@@ -723,7 +732,17 @@ document.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTra
 // ---------- controls ----------
 const speed = v => { const p = pos(); S.speed = clamp(v, 25, 200); resync(p); labels(); save(); };
 const pitch = v => { const p = pos(); S.pitch = clamp(v, -12, 12); closeCard(); resync(p); dirty = true; labels(); save(); engrave(); };
-$('play').onclick = () => { if (!playing && small && !leftFull) goFull(); playing ? stop() : play(); wakeUi(); };
+// Play held down: the metronome counts first, then the music starts, so there is time to get ready.
+// A phone may keep the sound off until the finger is up; the count waits for that, so none of it is lost.
+let hold = 0, held = false, down = false; // held: it was a long press; down: and the finger is still there
+$('play').onpointerdown = e => {
+  held = false; clearTimeout(hold); if (e.button || playing) return;
+  hold = setTimeout(() => { held = down = true; play(true, true); wakeUi(); }, 450);
+};
+$('play').onpointerleave = $('play').onpointercancel = () => { if (!held) clearTimeout(hold); };
+addEventListener('pointerup', () => { clearTimeout(hold); if (down) { down = false; ctx?.resume(); if (small && !leftFull) goFull(); } });
+$('play').oncontextmenu = e => e.preventDefault();
+$('play').onclick = e => { if (held && e.detail) { held = false; return; } if (!playing && small && !leftFull) goFull(); playing ? stop() : play(); wakeUi(); };
 $('back').onclick = () => { resync(0, true); lastTop = null; };
 $('slower').onclick = () => speed(S.speed - 5); $('faster').onclick = () => speed(S.speed + 5); $('speed').onclick = () => speed(100);
 $('down').onclick = () => pitch(S.pitch - 1); $('up').onclick = () => pitch(S.pitch + 1); $('pitch').onclick = () => pitch(0);

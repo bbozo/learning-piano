@@ -368,7 +368,7 @@ const Music = (() => {
       const sec = q => { let s = 0; steps.forEach((x, i) => { const e = steps[i + 1]?.q ?? Infinity; if (q > x.q) s += (Math.min(q, e) - x.q) * 60 / x.bpm; }); return s; };
       const comp = b.den === 8 && b.num % 3 === 0 && b.num > 3, unit = comp ? 1.5 : 4 / b.den, full = b.num * 4 / b.den;
       const lead = bar === 0 && b.len < full ? full - b.len : 0; // a pickup bar counts from the end
-      const info = { t: t0, d: sec(b.len), bar, pass, part, bpm: steps.filter(x => x.q <= 0).at(-1).bpm, unit, beats: Math.round(full / unit) };
+      const info = { t: t0, d: sec(b.len), bar, pass, part, bpm: steps.filter(x => x.q <= 0).at(-1).bpm, unit, beats: Math.round(full / unit), lead: lead / unit };
       bars.push(info);
       for (let k = 0; k * unit < full - 1e-6; k++) { const q = k * unit - lead; if (q >= -1e-6 && q < b.len - 1e-6) clicks.push({ t: t0 + sec(q), beat: k }); }
       for (const n of byBar[bar]) {
