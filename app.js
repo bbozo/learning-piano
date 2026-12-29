@@ -67,6 +67,7 @@ const AHEAD = 0.18;
 const segAt = now => { let s = segs[0]; for (const x of segs) if (x.at <= now) s = x; return s; };
 function pos() {
   if (!playing || !segs.length) return rest;
+  if (counting()) return counted.from;
   const s = segAt(ctx.currentTime);
   return clamp(s.from + (ctx.currentTime - s.at) * s.speed, s.from, tl.length);
 }
@@ -80,14 +81,23 @@ function pump() {
     for (; ci < tl.clicks.length && tl.clicks[ci].t < limit; ci++) if (S.click) tick(when(tl.clicks[ci].t), !tl.clicks[ci].beat);
     const end = s.at + (tl.length - s.from) / s.speed;
     if (now + AHEAD < end) break;
-    if (S.loop) { if (S.ramp && S.speed < 100) { S.speed = Math.min(100, S.speed + 5); labels(); save(); } begin(0, end); continue; }
+    if (S.loop) { if (S.ramp && S.speed < 100) { S.speed = Math.min(100, S.speed + 5); labels(); save(); } begin(0, S.loopCount ? countIn(0, end) : end); continue; }
     if (now >= end) { stop(); rest = 0; }
     break;
   }
   while (segs.length > 1 && segs[1].at <= now - 1) segs.shift();
 }
-let counted = null; // the count before the music: the beats { at, k } and when the music starts
-async function play(count = S.countIn, held = false) {
+let counted = null; // the count before the music: from where the music goes on, the beats { at, k }, when it starts and ends
+const counting = () => counted && ctx.currentTime >= counted.at && ctx.currentTime < counted.end;
+function countIn(from, at) { // one bar, or two short ones, on the beats of the bar: before the third beat it counts 3 4 1 2
+  const bar = tl.bars[barIndex(from)], b = bar.unit * 6000 / bar.bpm / S.speed, start = bar.lead + (from - bar.t) * 100 / S.speed / b, n = bar.beats < 3 ? 4 : bar.beats, first = Math.ceil(start - n - 1e-3);
+  counted = { from, at, beats: [], end: at + (start - first) * b };
+  for (let k = first; k < start - 1e-3; k++) counted.beats.push({ at: at + (k - first) * b, k: (k % bar.beats + bar.beats) % bar.beats });
+  for (const c of counted.beats) tick(c.at, !c.k);
+  return counted.end;
+}
+// A loop counts before every round, so that the ear learns where the part begins and that it does not run on into itself.
+async function play(count = S.countIn || (S.loop && S.loopCount), held = false) {
   if (!score) return;
   const no = ++startNo;
   $('play').disabled = !held; // a button that goes off under the finger does not tell when it is let go
@@ -95,17 +105,10 @@ async function play(count = S.countIn, held = false) {
   $('play').disabled = false;
   if (no !== startNo || playing) return;
   if (rest >= tl.length - 0.01) rest = 0;
-  const bar = tl.bars[barIndex(rest)], sp = S.speed / 100;
   let at = ctx.currentTime + 0.08;
   segs = [];
   counted = null;
-  if (count) { // one bar, or two short ones, on the beats of the bar: from the third beat it counts 3 4 1 2
-    const b = bar.unit * 60 / bar.bpm / sp, from = bar.lead + (rest - bar.t) / sp / b, n = bar.beats < 3 ? 4 : bar.beats, beats = [];
-    for (let k = Math.ceil(from - n - 1e-3); k < from - 1e-3; k++) beats.push(k);
-    const first = beats[0]; counted = { beats: beats.map(k => ({ at: at + (k - first) * b, k: (k % bar.beats + bar.beats) % bar.beats })) };
-    for (const c of counted.beats) tick(c.at, !c.k);
-    counted.end = at += (from - first) * b;
-  }
+  if (count) at = countIn(rest, at);
   begin(rest, at); playing = true; lastTop = null; pump(); timer = setInterval(pump, 30); labels();
 }
 function stop() {
@@ -116,7 +119,8 @@ function stop() {
 }
 function resync(p = pos(), all = false) { // after a change of speed, position or bars
   if (!playing) { rest = p; closeCard(); return; }
-  hush(all); counted = null; segs = []; begin(p, ctx.currentTime + 0.03); pump();
+  const count = !all && counting(); // a new speed during the count: it counts again
+  hush(all); counted = null; segs = []; const at = ctx.currentTime + 0.03; begin(p, count ? countIn(p, at) : at); pump();
 }
 const barIndex = p => { let l = 0; const b = tl.bars; let h = b.length - 1; while (l < h) { const m = l + h + 1 >> 1; b[m].t <= p + 1e-4 ? l = m : h = m - 1; } return l; };
 // Of the places where something is played: this time through the song, else the next one, else the first.
@@ -131,7 +135,7 @@ function seekBar(bar, inside = 0) {
   resync(tl.bars[k].t + clamp(inside, 0, tl.bars[k].d - 0.001), true);
 }
 function seekNote(n) {
-  const found = tl.notes.filter(x => x.id === n.id);
+  const found = (n.rest ? tl.rests : tl.notes).filter(x => x.id === n.id);
   if (!found.length) { S.from = 0; S.to = score.bars.length - 1; retime(); return seekNote(n); } // outside the chosen bars: back to the whole piece
   const k = nearestTime(found.map(x => x.oi)); resync(found.find(x => x.oi === k).t, true);
 }
@@ -167,7 +171,7 @@ function labels() {
   $('loop').setAttribute('aria-pressed', S.loop);
   $('loop').textContent = part ? (S.loop ? 'Loop ' : 'Bars ') + no(S.from) + '–' + no(S.to) : S.loop ? 'Loop all' : 'Loop';
   $('click').setAttribute('aria-pressed', S.click);
-  $('loopOn').checked = S.loop; $('ramp').checked = S.ramp; $('countIn').checked = S.countIn;
+  $('loopOn').checked = S.loop; $('ramp').checked = S.ramp; $('countIn').checked = S.countIn; $('loopCount').checked = S.loopCount;
   $('aNow').replaceChildren('Bar ' + no(S.from), el('small', { textContent: 'start' })); $('bNow').replaceChildren('Bar ' + no(S.to), el('small', { textContent: 'end' }));
   $('view').textContent = view === 'sheet' ? 'Falling notes' : 'Sheet music';
 }
@@ -222,7 +226,7 @@ async function engrave(shrink = 1) {
   for (let p = 1; p <= tk.getPageCount(); p++) parsed.push(document.importNode(new DOMParser().parseFromString(tk.renderToSVG(p), 'image/svg+xml').documentElement, true));
   $('svg').replaceChildren(...parsed);
   sheetIds.clear();
-  $('svg').querySelectorAll('g.note').forEach(g => sheetIds.set(g.id, g));
+  $('svg').querySelectorAll('g.note, g.rest, g.mRest').forEach(g => sheetIds.set(g.id, g));
   tidy(); closeUp(); measure();
   const tall = Math.max(...barBoxes.map(b => b.bottom - b.top)) / (box.clientHeight - 6); // fit one line of music in the window if it stays readable
   if (shrink === 1 && tall > 1) return engrave(Math.max(0.72, 0.97 / tall));
@@ -325,6 +329,10 @@ function measure() {
     const g = sheetIds.get(n.id); if (!g) continue;
     const r = rel((g.querySelector('.notehead') || g).getBoundingClientRect()), x = r.x + r.w / 2, m = byBar[n.bar];
     if (r.w && (!m.has(n.q) || m.get(n.q) > x)) m.set(n.q, x);
+  }
+  for (const n of score.rests) { // a place with only a rest; one for the whole bar stands in the middle of it, not where it begins
+    const g = sheetIds.get(n.id), m = byBar[n.bar]; if (!g || g.classList.contains('mRest') || m.has(n.q)) continue;
+    const r = rel(g.getBoundingClientRect()); if (r.w) m.set(n.q, r.x + r.w / 2);
   }
   posMap = byBar.map(m => [...m].sort((a, b) => a[0] - b[0]));
 }
@@ -447,11 +455,11 @@ function spelled(n) { // the name as it stands in the sheet, also after a change
   if (at?.pname) { const st = at.pname.toUpperCase(), al = { s: 1, f: -1, ss: 2, x: 2, ff: -2 }[a] || 0; if ((({ C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 })[st] + al + 120 - n.midi - S.pitch) % 12 === 0) { step = st; alter = al; } }
   return { step, alter, text: step + ({ '-2': '♭♭', '-1': '♭', 0: '', 1: '♯', 2: '♯♯' }[alter]) };
 }
-function noteAt(e) { // the note under a finger, or the nearest one close by
+function noteAt(e) { // the note or rest under a finger, or the nearest one close by
   const x = e.clientX, y = e.clientY; let best = null, far = 24;
   const see = (n, l, t, r, b) => { const d = Math.hypot(Math.max(l - x, 0, x - r), Math.max(t - y, 0, y - b)) + Math.hypot(x - (l + r) / 2, 0) / 100; if (d < far) { far = d; best = n; } };
-  if (view === 'sheet') for (const n of score.notes) {
-    const h = S.v[n.voice].show && sheetIds.get(n.id)?.querySelector('.notehead'); if (!h) continue;
+  if (view === 'sheet') for (const n of [...score.notes, ...score.rests]) {
+    const g = S.v[n.voice].show && sheetIds.get(n.id), h = g && (n.rest ? g : g.querySelector('.notehead')); if (!h) continue;
     const r = h.getBoundingClientRect(); see(n, r.left, r.top, r.right, r.bottom);
   } else if (keyGeo) {
     const o = $('roll').getBoundingClientRect(), p = pos(), span = 4.2 * S.speed / 100, Y = t => o.bottom - (t - p) / span * o.height;
@@ -483,31 +491,37 @@ function explain(n, e) { // paused: shows the note and sounds it once, and play 
     const r = $('stage').getBoundingClientRect();
     cardAt.left = e.clientX >= innerWidth / 2; cardAt.low = view === 'sheet' || e.clientY < r.top + r.height / 2; // the other side, so that the notes around stay in sight; upright under the line that plays, which goes to the top
     showCard(n);
-  } else if (playing) cardTimer = setTimeout(closeCard, 5000); else pressed = n.midi + S.pitch;
-  if (!playing) audio().then(() => { if (picked === n && !playing) strike(n.midi + S.pitch, ctx.currentTime + 0.01, 1.2, master); }).catch(() => {});
+  } else if (playing) cardTimer = setTimeout(closeCard, 5000); else pressed = n.rest ? null : n.midi + S.pitch;
+  if (!playing && !n.rest) audio().then(() => { if (picked === n && !playing) strike(n.midi + S.pitch, ctx.currentTime + 0.01, 1.2, master); }).catch(() => {});
   sheetIds.get(n.id)?.classList.add('sel'); dirty = true;
 }
 function follow(p) { // the card shows the note that its voice is playing now
   let now = [];
   for (const n of tl.notes) { if (n.t > p + 0.005) break; if (n.voice === picked.voice && !n.tied) { if (now.length && n.t - now[0].t > 0.005) now = []; now.push(n); } }
   if (!now.length) return;
+  if (picked.rest && tl.rests.some(r => r.src === picked && r.t <= p + 0.005 && r.t > now[0].t)) return; // a tapped rest stays until the voice goes on
   now.sort((a, b) => b.midi - a.midi); const n = now[Math.min(fromTop, now.length - 1)].src; if (n === picked) return;
   sheetIds.get(picked.id)?.classList.remove('sel'); picked = n; sheetIds.get(n.id)?.classList.add('sel'); dirty = true; showCard(n);
 }
 function showCard(n) {
-  const v = score.voices.find(x => x.key === n.voice), i = score.voices.indexOf(v), s = spelled(n), m = n.midi + S.pitch, b = score.bars[n.bar], beats = +(n.d * b.den / 4).toFixed(2);
+  const v = score.voices.find(x => x.key === n.voice), i = score.voices.indexOf(v), b = score.bars[n.bar], beats = +(n.d * b.den / 4).toFixed(2), kind = n.rest ? 'rest' : 'note';
+  const name = !n.type && n.rest ? 'Rest for the whole bar' : (LENGTH[n.type] || 'Note').replace('note', kind).replace('Note', n.rest ? 'Rest' : 'Note');
+  const long = (n.dots ? 'Dotted ' + name.toLowerCase() : name) + ', ' + ({ 0.25: 'a quarter of a beat', 0.5: 'half a beat', 0.75: 'three quarters of a beat', 1: '1 beat' }[beats] || beats + ' beats');
+  const ch = score.chords.filter(x => x.bar < n.bar || (x.bar === n.bar && x.q <= n.q + 1e-3)).pop(), chord = ch ? 'Chord here: ' + pitchName(ch.pc + ((S.pitch % 12) + 12) % 12) + ch.kind : '';
+  const show = (...parts) => { $('cardBody').replaceChildren(...parts); const C = $('card'); C.style.setProperty('--c', `var(--v${i % 6})`); C.hidden = false; placeCard(); };
+  const text = t => el('div', { textContent: t });
+  if (n.rest) return show(el('div', { className: 'name' }, el('b', { textContent: 'Rest' })), ...[long, v.name + ', bar ' + b.no, chord].filter(Boolean).map(text));
+  const s = spelled(n), m = n.midi + S.pitch;
   const other = { 'B0': 'H', 'B-1': 'B' }[s.step + s.alter], mates = score.notes.filter(x => x.voice === n.voice && x.bar === n.bar && Math.abs(x.q - n.q) < 1e-3).sort((x, y) => x.midi - y.midi);
-  const ch = score.chords.filter(x => x.bar < n.bar || (x.bar === n.bar && x.q <= n.q + 1e-3)).pop(), oct = Math.floor((m - s.alter) / 12) - 1;
+  const oct = Math.floor((m - s.alter) / 12) - 1;
   const away = m === 60 ? 'This is middle C' : m > 60 ? 'Right of middle C' : 'Left of middle C';
   const lines = [
     LETTERS[s.step] + SIGN[s.alter] + (other ? ', ' + other + ' in Croatian naming' : ''),
-    (n.dots ? 'Dotted ' + (LENGTH[n.type] || 'note').toLowerCase() : LENGTH[n.type] || 'Note') + ', ' + ({ 0.25: 'a quarter of a beat', 0.5: 'half a beat', 0.75: 'three quarters of a beat', 1: '1 beat' }[beats] || beats + ' beats'),
+    long,
     v.name + ', bar ' + b.no + (mates.length > 1 ? '. Played together: ' + mates.map(x => spelled(x).text).join(' ') : ''),
-    ch ? 'Chord here: ' + pitchName(ch.pc + ((S.pitch % 12) + 12) % 12) + ch.kind : ''].filter(Boolean);
+    chord].filter(Boolean);
   const pic = el('div'); pic.innerHTML = keyPicture(m, color(n.voice));
-  $('cardBody').replaceChildren(el('div', { className: 'name' }, el('b', { textContent: s.text + oct }), el('span', { textContent: lines[0] })), pic, el('div', { className: 'dim', textContent: away + (m === 60 ? '' : ' (the dot)') }), ...lines.slice(1).map(t => el('div', { textContent: t })));
-  const C = $('card'); C.style.setProperty('--c', `var(--v${i % 6})`); C.hidden = false;
-  placeCard();
+  show(el('div', { className: 'name' }, el('b', { textContent: s.text + oct }), el('span', { textContent: lines[0] })), pic, el('div', { className: 'dim', textContent: away + (m === 60 ? '' : ' (the dot)') }), ...lines.slice(1).map(text));
 }
 function placeCard() {
   const C = $('card'), w = C.offsetWidth, h = C.offsetHeight, r = $('stage').getBoundingClientRect(), wide = innerWidth >= 600, room = r.height - (small ? $('deck').offsetHeight : 0);
@@ -614,7 +628,7 @@ function lamps(p) {
   const b = tl.bars[barIndex(p)]; let beat = -1;
   if (playing) {
     const now = ctx.currentTime, s = segAt(now);
-    if (counted) { const c = counted.beats.findLast(c => c.at <= now); if (c && now - c.at < 0.14) beat = c.k; }
+    if (counting()) { const c = counted.beats.findLast(c => c.at <= now); if (c && now - c.at < 0.14) beat = c.k; }
     else if (S.click) { const c = tl.clicks[lower(tl.clicks, p + 0.001) - 1]; if (c && (p - c.t) / s.speed < 0.14) beat = c.beat; }
   }
   const k = b.beats + ':' + beat; if (k === lastLamp) return; lastLamp = k;
@@ -695,7 +709,7 @@ async function open(item) {
     $('about').textContent = own.about || '';
   } catch (e) { console.error(e); if (!score) note('This song could not be opened.'); throw e; }
   const old = store.get('s:' + songId, {}), last = score.bars.length - 1;
-  S = { speed: 100, pitch: 0, loop: false, click: false, countIn: false, ramp: false, verse: 0, from: 0, to: last, ...old, v: {} };
+  S = { speed: 100, pitch: 0, loop: false, click: false, countIn: false, ramp: false, loopCount: true, verse: 0, from: 0, to: last, ...old, v: {} };
   if (!score.verses.includes(S.verse)) S.verse = 0;
   S.to = clamp(S.to, 0, last); S.from = clamp(S.from, 0, S.to);
   if (!S.parts) { S.parts = 1; if (isPart()) S.loop = true; } // bars chosen before a part repeated by itself
@@ -760,6 +774,7 @@ $('loop').onclick = () => { $('dMenu').close(); drawSecs(); $('dLoop').showModal
 $('mixer').onclick = () => { $('dMenu').close(); $('dMix').showModal(); };
 $('loopOn').onchange = e => { S.loop = e.target.checked; labels(); save(); };
 $('ramp').onchange = e => { S.ramp = e.target.checked; if (S.ramp) S.loop = true; labels(); save(); };
+$('loopCount').onchange = e => { S.loopCount = e.target.checked; labels(); save(); };
 $('countIn').onchange = e => { S.countIn = e.target.checked; labels(); save(); };
 $('aDown').onclick = () => select(S.from - 1, S.to); $('aUp').onclick = () => select(Math.min(S.from + 1, S.to), S.to);
 $('bDown').onclick = () => select(S.from, Math.max(S.to - 1, S.from)); $('bUp').onclick = () => select(S.from, S.to + 1);

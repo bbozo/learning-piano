@@ -29,7 +29,7 @@ button[aria-pressed=true]{background:var(--now);color:var(--on);border-color:var
 #page .hl{position:absolute;background:var(--wash);border-radius:6px;pointer-events:none}
 #cursor{position:absolute;width:14px;border-radius:7px;background:var(--now);opacity:.28;pointer-events:none;left:0;top:0;will-change:transform}
 #svg{position:relative;cursor:pointer}#svg text{text-rendering:geometricPrecision;font-family:Sheet,Times,"Liberation Serif",serif}
-g.note.on .notehead,g.note.sel .notehead{fill:var(--now)}
+g.note.on .notehead,g.note.sel .notehead,g.rest.sel,g.mRest.sel{fill:var(--now);color:var(--now)}
 g.note.off,g.chord.off>.stem{opacity:.22}g.note.gone{visibility:hidden}
 #roll{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #msg{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:var(--card);gap:8px}
@@ -125,6 +125,7 @@ body.small.falling #roll{left:var(--edge);width:calc(100% - var(--edge))}body.sm
   <div class="set"><button id="bDown" aria-label="End one bar earlier">−</button><button id="bNow" tabindex="-1"></button><button id="bUp" aria-label="End one bar later">+</button></div></div>
   <div class="row" id="saveRow"><input type="text" id="secName" maxlength="40" placeholder="Name these bars" aria-label="Name for these bars"><button id="saveSec">Save</button></div>
   <h3>While it repeats</h3>
+  <label class="check"><input type="checkbox" id="loopCount"> Metronome counts before every round</label>
   <label class="check"><input type="checkbox" id="ramp"> 5% faster each time, up to 100%</label>
   <label class="check"><input type="checkbox" id="countIn"> Always count in before it starts (or hold the play button)</label>
 </dialog>

@@ -252,7 +252,7 @@ const Music = (() => {
     const val = (el, n) => kid(el, n)?.textContent.trim();
     const names = {};
     doc.querySelectorAll('part-list > score-part').forEach(s => names[s.id || s.getAttribute('id')] = val(s, 'part-name') || '');
-    const parts = [...doc.querySelectorAll('score-partwise > part')], bars = [], notes = [], voices = new Map(), tempos = [], chords = [];
+    const parts = [...doc.querySelectorAll('score-partwise > part')], bars = [], notes = [], rests = [], voices = new Map(), tempos = [], chords = [];
     let fifths = null, mode = 'major', nid = 0;
     parts.forEach((part, pi) => {
       let div = 1, num = 4, den = 4, shift = 0;
@@ -294,8 +294,9 @@ const Music = (() => {
             const pitch = kid(el, 'pitch');
             const id = 'nt' + nid++;
             el.setAttribute('id', id);
-            if (!pitch || grace) continue;
+            if (grace) continue;
             const staff = val(el, 'staff') || '1', vo = val(el, 'voice') || '1', key = pi + '/' + staff + '/' + vo;
+            if (!pitch) { if (kid(el, 'rest')) rests.push({ rest: true, id, bar: mi, q: at, d, type: val(el, 'type'), dots: [...el.children].filter(c => c.nodeName === 'dot').length, voice: key }); continue; }
             if (!voices.has(key)) voices.set(key, { key, part: pi, staff: +staff, vo, partName: names[part.getAttribute('id')] });
             const midi = STEPS[val(pitch, 'step')] + Math.round(+(val(pitch, 'alter') || 0)) + 12 * (+val(pitch, 'octave') + 1) + shift;
             const tie = [...el.children].filter(c => c.nodeName === 'tie').map(c => c.getAttribute('type'));
@@ -327,7 +328,7 @@ const Music = (() => {
     const t = doc.querySelector('work > work-title')?.textContent.trim() || doc.querySelector('movement-title')?.textContent.trim();
     return {
       doc, title: t || 'Untitled', composer: doc.querySelector('creator[type=composer]')?.textContent.trim() || '',
-      fifths: fifths || 0, mode, bars, notes, voices: list, tempos, chords: chords.sort((a, b) => a.bar - b.bar || a.q - b.q), sections, partCount: parts.length,
+      fifths: fifths || 0, mode, bars, notes, rests: rests.filter(r => used.has(r.voice)), voices: list, tempos, chords: chords.sort((a, b) => a.bar - b.bar || a.q - b.q), sections, partCount: parts.length,
       hasLyrics: notes.some(n => n.lyrics.length), order: playOrder(bars)
     };
   }
@@ -361,7 +362,7 @@ const Music = (() => {
     // the tempo in force at the start of every written bar
     let run = score.tempos.length ? score.tempos[0].bpm : 100;
     const tempoAt = score.bars.map((_, i) => { const at = run; if (tByBar[i].length) run = tByBar[i].at(-1).bpm; return at; });
-    const notes = [], bars = [], clicks = [];
+    const notes = [], rests = [], bars = [], clicks = [];
     let t0 = 0;
     order.forEach(({ bar, pass, part = 0 }, oi) => {
       const b = score.bars[bar], steps = [{ q: 0, bpm: tempoAt[bar] }, ...tByBar[bar]];
@@ -371,6 +372,7 @@ const Music = (() => {
       const info = { t: t0, d: sec(b.len), bar, pass, part, bpm: steps.filter(x => x.q <= 0).at(-1).bpm, unit, beats: Math.round(full / unit), lead: lead / unit };
       bars.push(info);
       for (let k = 0; k * unit < full - 1e-6; k++) { const q = k * unit - lead; if (q >= -1e-6 && q < b.len - 1e-6) clicks.push({ t: t0 + sec(q), beat: k }); }
+      for (const r of score.rests) if (r.bar === bar) rests.push({ t: t0 + sec(r.q), id: r.id, oi, src: r });
       for (const n of byBar[bar]) {
         const s = t0 + sec(n.q), d = sec(n.q + n.d) - sec(n.q);
         const ly = n.lyrics.find(l => l.no === pass) || (score.bars[bar].verses === 1 ? n.lyrics[0] : undefined); // one line of words serves every time through
@@ -386,7 +388,7 @@ const Music = (() => {
       if (n.cont && o && Math.abs(o.t + o.hold - n.t) < 0.01) { o.hold += n.d; n.tied = true; if (!n.src.tieOut) open.delete(k); }
       else if (n.src.tieOut) open.set(k, n);
     }
-    return { notes, bars, clicks, length: t0 };
+    return { notes, rests, bars, clicks, length: t0 };
   }
 
   return { songToXml, midiToXml, fileToXml, parseScore, timeline, playOrder, spell, SHARP, FLAT };
