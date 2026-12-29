@@ -55,7 +55,7 @@ dialog::backdrop{background:#0008}
 dialog h2{font-size:20px;margin:0;flex:1}dialog h3{font-size:16px;margin:18px 0 8px}
 dialog .row{margin-top:8px}
 dialog p{margin:8px 0}
-#order{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)}#order .row{margin:0;justify-content:space-between}#parts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+#compAdd{display:flex;flex-wrap:wrap;gap:8px}#dComp .row button:not(.item){flex:none}#compParts .icon{font-size:20px}#compParts b{flex:1;overflow-wrap:anywhere}#compParts .icon:disabled{opacity:.35}
 .item{flex:1;text-align:left;overflow-wrap:anywhere;padding-block:8px}
 .vrow{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.vrow button{flex:1 1 120px}
 .vrow b{flex:1 0 100%;display:flex;gap:8px;align-items:center}.vrow b::before{content:"";width:14px;height:14px;flex:none;border-radius:50%;background:var(--c)}
@@ -104,7 +104,7 @@ body.small.falling #roll{left:var(--edge);width:calc(100% - var(--edge))}body.sm
   <div id="tools">
     <div class="row"><div class="set"><button id="slower" aria-label="Slower">−</button><button id="speed" aria-label="Speed, tap for 100%"></button><button id="faster" aria-label="Faster">+</button></div>
     <div class="set"><button id="down" aria-label="Lower pitch">−</button><button id="pitch" aria-label="Pitch, tap for the original key"></button><button id="up" aria-label="Higher pitch">+</button></div></div>
-    <div class="row"><button id="view">Falling notes</button><button id="loop" aria-pressed="false" aria-haspopup="dialog">Loop</button><button id="verse" aria-label="Verse to sing" hidden></button><button id="click" aria-pressed="false">Metronome</button><button id="mixer" aria-haspopup="dialog">Volume</button></div>
+    <div class="row"><button id="view">Falling notes</button><button id="loop" aria-pressed="false" aria-haspopup="dialog">Loop</button><button id="comps" aria-pressed="false" aria-haspopup="dialog">Compositions</button><button id="verse" aria-label="Verse to sing" hidden></button><button id="click" aria-pressed="false">Metronome</button><button id="mixer" aria-haspopup="dialog">Volume</button></div>
   </div>
   <h3>Show on the screen</h3>
   <label class="check"><input type="checkbox" id="showKeys"> Piano keys</label>
@@ -122,16 +122,23 @@ body.small.falling #roll{left:var(--edge);width:calc(100% - var(--edge))}body.sm
 <dialog id="dLoop" aria-labelledby="h2"><div class="row"><h2 id="h2">Loop</h2><button data-close>Close</button></div>
   <label class="check"><input type="checkbox" id="loopOn"> Repeat until I stop it</label>
   <h3>What to play</h3>
-  <div id="order" hidden><div class="row"><b>In this order</b><button id="orderX">Clear</button></div><div id="parts"></div></div>
-  <p class="dim">Tap a name to play only that. Tap + to add it after what is chosen; the same one can come more than once.</p>
+  <p class="dim" id="compNow" hidden></p>
   <div id="secs"></div>
   <div class="row" id="bounds"><div class="set"><button id="aDown" aria-label="Start one bar earlier">−</button><button id="aNow" tabindex="-1"></button><button id="aUp" aria-label="Start one bar later">+</button></div>
   <div class="set"><button id="bDown" aria-label="End one bar earlier">−</button><button id="bNow" tabindex="-1"></button><button id="bUp" aria-label="End one bar later">+</button></div></div>
-  <div class="row" id="saveRow"><input type="text" id="secName" maxlength="40" placeholder="Name this choice" aria-label="Name for this choice"><button id="saveSec">Save</button></div>
+  <div class="row" id="saveRow"><input type="text" id="secName" maxlength="40" placeholder="Name these bars" aria-label="Name for these bars"><button id="saveSec">Save</button></div>
   <h3>While it repeats</h3>
   <label class="check"><input type="checkbox" id="loopCount"> Metronome counts before every round</label>
   <label class="check"><input type="checkbox" id="ramp"> 5% faster each time, up to 100%</label>
   <label class="check"><input type="checkbox" id="countIn"> Always count in before it starts (or hold the play button)</label>
+</dialog>
+<dialog id="dComp" aria-labelledby="h4"><div class="row"><h2 id="h4">Compositions</h2><button data-close>Close</button></div>
+  <div id="compList"><p class="dim">Your own arrangements of this song, for practice or for a performance. Tap one to play it.</p>
+    <div id="compRows"></div><div class="row"><button id="compNew">New composition</button></div></div>
+  <div id="compEdit" hidden><div class="row"><input type="text" id="compName" maxlength="40" aria-label="Name of the composition"><button id="compDone">Done</button></div>
+    <h3>Tap to add</h3><div id="compAdd"></div>
+    <h3>Played in this order</h3><p class="dim" id="compNone">Nothing yet. The same section can come more than once.</p><div id="compParts"></div>
+    <div class="row" style="margin-top:18px"><button id="compCopy">Duplicate</button><button id="compDelete">Delete</button></div></div>
 </dialog>
 <dialog id="dMix" aria-labelledby="h3"><div class="row"><h2 id="h3">Volume</h2><button data-close>Close</button></div>
   <div class="row" style="flex-wrap:wrap"><button id="allOn">All voices on</button></div><div id="mix"></div><p class="dim" id="about"></p>

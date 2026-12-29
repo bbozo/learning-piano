@@ -6,7 +6,7 @@ const css = n => { if (!colors.has(n)) { probe.style.color = `var(${n})`; colors
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem('pp:' + k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('pp:' + k, JSON.stringify(v)); } catch {} } };
 
-let score = null, songId = null, S = null, tl = null, marks = [], library = [], db = null, tk = null, view = store.get('view', 'sheet');
+let score = null, songId = null, S = null, tl = null, marks = [], comps = [], library = [], db = null, tk = null, view = store.get('view', 'sheet');
 let posMap = [], barBoxes = [], sheetIds = new Map(), loadNo = 0;
 
 // ---------- sound ----------
@@ -130,12 +130,12 @@ function nearestTime(found) {
 }
 function seekBar(bar, inside = 0) {
   let k = tl.bars.findIndex(b => b.bar === bar);
-  if (k < 0 && S.list.length) return; // an order put together by hand is not given up for a tap beside it
+  if (k < 0 && S.list.length) return; // a tap beside a composition does not leave it
   if (k < 0) { S.from = 0; S.to = score.bars.length - 1; retime(); k = tl.bars.findIndex(b => b.bar === bar); }
   k = nearestTime(tl.bars.flatMap((b, i) => b.bar === bar ? [i] : []));
   resync(tl.bars[k].t + clamp(inside, 0, tl.bars[k].d - 0.001), true);
 }
-function stepBar(d) { // one bar on or back; in an order put together by hand, the one that is played next
+function stepBar(d) { // one bar on or back; in a composition, the one that is played next
   const k = barIndex(pos()); if (S.list.length) resync(tl.bars[clamp(k + d, 0, tl.bars.length - 1)].t, true); else seekBar(clamp(tl.bars[k].bar + d, 0, score.bars.length - 1));
 }
 function seekNote(n) {
@@ -146,8 +146,8 @@ function seekNote(n) {
 }
 function retime() { // the bars to play changed
   const old = tl && tl.bars[barIndex(pos())], p = tl ? pos() : 0, parts = S.list.length ? S.list : [{ from: S.from, to: S.to, verse: S.verse }];
-  let order = isPart() ? parts.flatMap((x, part) => score.bars.map((_, i) => ({ bar: i, pass: (score.form && x.verse) || 1, part })).slice(x.from, x.to + 1)) : score.order;
-  if (score.strophic) order = (S.verse ? [S.verse] : score.verses).flatMap((v, part) => order.map(o => ({ ...o, pass: v, part: part * parts.length + (o.part || 0) }))); // sung once per verse
+  let order = isPart() ? parts.flatMap((x, part) => score.bars.map((_, i) => ({ bar: i, pass: ((score.form || score.strophic) && (x.verse || S.verse)) || 1, part })).slice(x.from, x.to + 1)) : score.order;
+  if (score.strophic && !S.list.length) order = (S.verse ? [S.verse] : score.verses).flatMap((v, part) => order.map(o => ({ ...o, pass: v, part }))); // sung once per verse
   tl = Music.timeline(score, order);
   let k = old ? tl.bars.findIndex(b => b.bar === old.bar && b.pass === old.pass && b.part === old.part) : -1;
   if (k < 0 && old) k = tl.bars.findIndex(b => b.bar === old.bar && b.pass === old.pass);
@@ -173,9 +173,10 @@ function labels() {
   const bpm = tl.bars[barIndex(pos())].bpm;
   $('speed').replaceChildren(S.speed + '%', el('small', { textContent: Math.round(bpm * S.speed / 100) + ' bpm' }));
   $('pitch').replaceChildren(keyName(), el('small', { textContent: S.pitch ? (S.pitch > 0 ? 'up ' : 'down ') + Math.abs(S.pitch) : 'original' }));
-  const part = isPart(), no = i => score.bars[i].no;
+  const part = isRun(), no = i => score.bars[i].no;
   $('loop').setAttribute('aria-pressed', S.loop);
-  $('loop').textContent = S.list.length ? (S.loop ? 'Loop ' : '') + S.list.length + ' parts' : part ? (S.loop ? 'Loop ' : 'Bars ') + no(S.from) + '–' + no(S.to) : S.loop ? 'Loop all' : 'Loop';
+  $('loop').textContent = part ? (S.loop ? 'Loop ' : 'Bars ') + no(S.from) + '–' + no(S.to) : S.loop ? 'Loop all' : 'Loop';
+  $('comps').setAttribute('aria-pressed', !!S.comp); $('comps').textContent = comps.find(c => c.id === S.comp)?.name || 'Compositions';
   $('click').setAttribute('aria-pressed', S.click);
   $('loopOn').checked = S.loop; $('ramp').checked = S.ramp; $('countIn').checked = S.countIn; $('loopCount').checked = S.loopCount;
   $('aNow').replaceChildren('Bar ' + no(S.from), el('small', { textContent: 'start' })); $('bNow').replaceChildren('Bar ' + no(S.to), el('small', { textContent: 'end' }));
@@ -544,7 +545,7 @@ $('deck').addEventListener('pointerdown', e => { if (!e.target.closest(playing ?
 // ---------- lyrics ----------
 let lyricLine = null, lyricKey = '';
 function words(p) {
-  const W = $('line'); $('words').hidden = !score.hasLyrics || !look.line; $('verse').hidden = !score.strophic && !score.form; $('wordBox').hidden = !score.hasLyrics; if (!score.hasLyrics) return;
+  const W = $('line'); $('words').hidden = !score.hasLyrics || !look.line; $('verse').hidden = !score.hasLyrics || (!score.strophic && !score.form && !S.list.length); $('wordBox').hidden = !score.hasLyrics; if (!score.hasLyrics) return;
   if (!lyricLine) { // sing along with the first sounding voice that has words
     const has = k => tl.notes.some(n => n.voice === k && n.lyric), v = score.voices.find(x => S.v[x.key].on && has(x.key)) || score.voices.find(x => has(x.key));
     lyricLine = v ? tl.notes.filter(n => n.voice === v.key && n.lyric) : []; lyricKey = '';
@@ -553,10 +554,11 @@ function words(p) {
   const line = lyricLine.filter(x => tl.bars[x.oi].part === here.part); // one verse or part at a time
   let i = -1; while (i + 1 < line.length && line[i + 1].t <= p + 0.02) i++;
   const key = [i, now, here.part, here.bar, S.verse, W.clientWidth].join(); if (key === lyricKey) return; lyricKey = key;
+  if (S.list.length) { $('verse').replaceChildren(S.list[here.part].name, el('small', { textContent: here.part + 1 + ' of ' + S.list.length })); return dimVerses(now); }
   if (score.strophic) { $('verse').replaceChildren(S.verse ? 'Verse ' + S.verse : 'All verses', el('small', { textContent: S.verse ? 'only' : 'now ' + now })); dimVerses(now); }
   if (score.form) { // where we are in the song
-    const f = whole ? score.form[here.part] : S.list[here.part], s = score.sections.find(x => here.bar >= x.from && here.bar <= x.to && x.verse === now);
-    $('verse').replaceChildren(f ? f.name : s ? s.name : 'Bar ' + score.bars[here.bar].no, el('small', { textContent: f ? here.part + 1 + ' of ' + (whole ? score.form : S.list).length : 'chosen bars' })); dimVerses(now);
+    const f = whole ? score.form[here.part] : null, s = score.sections.find(x => here.bar >= x.from && here.bar <= x.to && x.verse === now);
+    $('verse').replaceChildren(f ? f.name : s ? s.name : 'Bar ' + score.bars[here.bar].no, el('small', { textContent: f ? here.part + 1 + ' of ' + score.form.length : 'chosen bars' })); dimVerses(now);
   }
   if (!line.length) { W.replaceChildren(el('span', { className: 'past', textContent: score.bars[here.bar].verses && now > score.bars[here.bar].verses ? 'The score has no words for verse ' + now : '' })); return; }
   const n = Math.max(6, Math.floor(W.clientWidth / 45)), a = Math.floor(Math.max(0, i) / n) * n;
@@ -566,7 +568,7 @@ function words(p) {
 function dimVerses(now) {
   for (const n of score.notes) if (n.lyrics.length) sheetIds.get(n.id)?.querySelectorAll('g.verse').forEach((g, i) => g.style.opacity = score.bars[n.bar].verses === 1 || n.lyrics[i]?.no === now ? 1 : 0.4);
 }
-$('verse').onclick = () => { if (score.form) return $('loop').click(); const v = [0, ...score.verses]; S.verse = v[(v.indexOf(S.verse) + 1) % v.length]; retime(); lyricKey = ''; dirty = true; };
+$('verse').onclick = () => { if (S.list.length) return $('comps').click(); if (score.form) return $('loop').click(); const v = [0, ...score.verses]; S.verse = v[(v.indexOf(S.verse) + 1) % v.length]; retime(); lyricKey = ''; dirty = true; };
 
 // ---------- bar strip ----------
 function drawBars() {
@@ -583,44 +585,93 @@ function drawBars() {
   B.onpointercancel = () => { a = null; drawBars(); };
   B.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d || !score) return; e.preventDefault(); e.stopPropagation(); stepBar(d); };
 }
-// What to play: the whole piece, a run of bars (S.from to S.to), or two and more parts in an order of one's own (S.list).
-const isPart = () => S.list.length > 0 || S.from > 0 || S.to < score.bars.length - 1;
+// What to play: the whole piece, a run of bars (S.from to S.to), or a composition (its parts in S.list).
+const isRun = () => !S.list.length && (S.from > 0 || S.to < score.bars.length - 1), isPart = () => S.list.length > 0 || isRun();
 const chosen = i => S.list.length ? S.list.some(x => i >= x.from && i <= x.to) : i >= S.from && i <= S.to;
-function playList(list, start) {
-  if (list.length < 2) { const x = list[0]; return x ? select(x.from, x.to, x.verse) : select(0, score.bars.length - 1); }
-  if (!isPart()) S.loop = true;
-  S.list = list; S.from = list[0].from; S.to = list[0].to; retime(); drawSecs(); if (start) resync(0, true);
-}
-function addParts(parts) { // after what is chosen now; with nothing chosen it is the first
-  if (!isPart()) { playList(parts); return resync(0, true); }
-  const same = score.sections.find(s => s.from === S.from && s.to === S.to && (!s.verse || s.verse === (S.verse || 1))), no = i => score.bars[i].no;
-  const now = S.list.length ? S.list : [{ name: same?.name || marks.find(m => !m.list && m.from === S.from && m.to === S.to)?.name || (S.from === S.to ? 'Bar ' + no(S.from) : 'Bars ' + no(S.from) + '–' + no(S.to)), from: S.from, to: S.to, ...(score.form ? { verse: S.verse || 1 } : {}) }];
-  playList([...now, ...parts]);
-}
 function select(f, t, verse, loop) { // going from the whole piece to a part of it turns the repeat on, going back turns it off; within a part the tick stays as it is
-  const was = isPart(); S.list = []; if (verse) S.verse = verse;
+  const was = isRun(); S.list = []; S.comp = null; if (verse) S.verse = verse;
   S.from = clamp(f, 0, score.bars.length - 1); S.to = clamp(t, S.from, score.bars.length - 1);
-  S.loop = loop ?? (isPart() === was ? S.loop : isPart()); retime(); drawSecs();
+  S.loop = loop ?? (isRun() === was ? S.loop : isRun()); retime(); drawSecs(); drawComps();
 }
 function drawSecs() {
   const asides = [...score.doc.querySelector('part').children].map(m => m.querySelector('direction-type > words')?.textContent.match(ASIDE)?.[2]);
-  const last = score.bars.length - 1, no = i => score.bars[i].no, one = x => ({ name: x.name, from: x.from, to: x.to, ...(x.verse ? { verse: x.verse } : {}) });
+  const last = score.bars.length - 1, no = i => score.bars[i].no;
   const row = (x, del) => {
-    const all = x.from === 0 && x.to === last && !x.verse && !x.list, dim = x.list ? x.list.map(p => p.name).join(', ') : all ? '' : (x.from === x.to ? 'bar ' + no(x.from) : 'bars ' + no(x.from) + '–' + no(x.to)) + (asides[x.from] ? ', ' + asides[x.from] : '');
-    const b = el('button', { className: 'item', onclick: () => { x.list ? playList(x.list, true) : (select(x.from, x.to, x.verse), resync(0, true)); } }, x.name + ' ', el('span', { className: 'dim', textContent: dim }));
-    const on = x.list ? JSON.stringify(x.list) === JSON.stringify(S.list) : !S.list.length && S.from === x.from && S.to === x.to && (!x.verse || (S.verse || 1) === x.verse);
-    b.setAttribute('aria-pressed', on); if (on) b.lastChild.style.color = 'inherit';
-    const plus = el('button', { className: 'icon', textContent: '+', onclick: () => addParts(x.list || [one(x)]) }); plus.setAttribute('aria-label', 'Add ' + x.name + ' to the order');
-    return el('div', { className: 'row' }, b, ...(all ? [] : [plus]), ...(del ? [el('button', { textContent: 'Remove', onclick: del })] : []));
+    const dim = x.from === 0 && x.to === last && !x.verse ? '' : (x.from === x.to ? 'bar ' + no(x.from) : 'bars ' + no(x.from) + '–' + no(x.to)) + (asides[x.from] ? ', ' + asides[x.from] : '');
+    const b = el('button', { className: 'item', onclick: () => { select(x.from, x.to, x.verse); resync(0, true); } }, x.name + ' ', el('span', { className: 'dim', textContent: dim }));
+    const on = !S.list.length && S.from === x.from && S.to === x.to && (!x.verse || (S.verse || 1) === x.verse); b.setAttribute('aria-pressed', on); if (on) b.lastChild.style.color = 'inherit';
+    return el('div', { className: 'row' }, b, ...(del ? [el('button', { textContent: 'Remove', onclick: del })] : []));
   };
-  $('order').hidden = !S.list.length; $('bounds').hidden = !!S.list.length;
-  $('parts').replaceChildren(...S.list.map((x, i) => { const b = el('button', { textContent: i + 1 + '. ' + x.name + ' ×', onclick: () => playList(S.list.filter((_, j) => j !== i)) }); b.setAttribute('aria-label', 'Take ' + x.name + ' out, place ' + (i + 1)); return b; }));
+  const c = comps.find(c => c.id === S.comp); $('compNow').hidden = !c; $('bounds').hidden = $('saveRow').hidden = !!c;
+  if (c) $('compNow').textContent = 'The composition “' + c.name + '” is playing. A choice here leaves it.';
   $('secs').replaceChildren(row({ name: 'Whole piece', from: 0, to: last }), ...score.sections.map(s => row(s)), ...marks.map((m, i) => row(m, () => { marks = marks.filter((_, j) => j !== i); saveMarks(); })));
 }
-function saveMarks() {
-  store.set('m:' + songId, marks); drawSecs(); drawBars();
-  if (db) db.doc('marks/' + songId).set({ sections: marks }).catch(e => console.warn(e));
+function saveMarks() { keepMarks(); drawSecs(); drawComps(); drawBars(); labels(); }
+function keepMarks() {
+  store.set('m:' + songId, marks); store.set('c:' + songId, comps);
+  if (db) db.doc('marks/' + songId).set({ sections: marks, comps }).catch(e => console.warn(e));
 }
+
+// ---------- compositions ----------
+// A composition is an arrangement of the song with a name: its sections in any order, each as often as wanted.
+// { id, name, parts: [{ name, from, to, verse }] }; a song can have several.
+let editing = null, sure = false;
+const asPart = x => ({ name: x.name, from: x.from, to: x.to, ...(x.verse ? { verse: x.verse } : {}) });
+const verseParts = () => score.strophic ? score.verses.map(v => ({ name: 'Verse ' + v, from: 0, to: score.bars.length - 1, verse: v })) : [];
+const wholeSong = () => ({ name: 'Whole song', from: 0, to: score.bars.length - 1 });
+const pieces = () => [...verseParts(), ...(score.strophic || score.sections.length ? [] : [wholeSong()]), ...score.sections, ...marks].map(asPart);
+function written() { // the song as it is written, in parts; null where repeat signs make that more than its sections in a row
+  if (score.form) return score.form.map(asPart);
+  if (score.strophic) return verseParts();
+  if (score.order.length !== score.bars.length) return null;
+  const first = score.sections[0]; return first ? [...(first.from ? [{ name: 'Start', from: 0, to: first.from - 1 }] : []), ...score.sections.map(asPart)] : [wholeSong()];
+}
+function playComp(c, start) {
+  if (!c.parts.length) { if (S.comp === c.id) { select(0, score.bars.length - 1); resync(0, true); } return; }
+  if (isRun()) S.loop = false;
+  S.comp = c.id; S.list = c.parts; S.from = 0; S.to = score.bars.length - 1; retime(); drawSecs(); drawComps(); if (start) resync(0, true);
+}
+function newComp(name, parts) {
+  const names = new Set(comps.map(c => c.name)); let n = name; for (let i = 2; names.has(n); i++) n = name.replace(/ \d+$/, '') + ' ' + i;
+  const c = { id: 'c' + Date.now().toString(36), name: n, parts }; comps = [...comps, c]; editing = c.id; sure = false; playComp(c, true); saveMarks();
+}
+function fitComps(list) { const last = score.bars.length - 1; return (list || []).filter(c => c.id && c.parts?.every(x => x.from >= 0 && x.from <= x.to && x.to <= last)); }
+function syncComps(list) { // what was built on another device
+  if (!list) return;
+  comps = fitComps(list); store.set('c:' + songId, comps); const c = comps.find(c => c.id === S.comp && c.parts.length);
+  if (S.comp && !c) select(0, score.bars.length - 1); else if (c && JSON.stringify(c.parts) !== JSON.stringify(S.list)) playComp(c);
+  drawComps(); labels();
+}
+function drawComps() {
+  const c = comps.find(c => c.id === editing), button = (text, label, onclick, more = {}) => { const b = el('button', { textContent: text, onclick, ...more }); if (label) b.setAttribute('aria-label', label); return b; };
+  $('compList').hidden = !!c; $('compEdit').hidden = !c;
+  if (!c) {
+    const row = (name, dim, on, play, side) => { const b = el('button', { className: 'item', onclick: play }, name + ' ', el('span', { className: 'dim', textContent: dim })); b.setAttribute('aria-pressed', on); if (on) b.lastChild.style.color = 'inherit'; return el('div', { className: 'row' }, b, ...side); };
+    const copy = written();
+    $('compRows').replaceChildren(
+      row('As written', 'the whole song', !isPart(), () => { select(0, score.bars.length - 1); resync(0, true); }, copy ? [button('Copy', 'Copy the song as it is written into a new composition', () => newComp('Composition 1', copy))] : []),
+      ...comps.map(c => { const edit = () => { editing = c.id; sure = false; if (S.comp !== c.id) playComp(c, true); drawComps(); }; return row(c.name, c.parts.map(x => x.name).join(', ') || 'empty', S.comp === c.id, () => c.parts.length ? playComp(c, true) : edit(), [button('Edit', 'Edit ' + c.name, edit)]); }));
+    return;
+  }
+  const change = parts => { c.parts = parts; sure = false; playComp(c, S.comp !== c.id); saveMarks(); }, swap = (i, j) => { const p = [...c.parts]; [p[i], p[j]] = [p[j], p[i]]; change(p); };
+  if (document.activeElement !== $('compName')) $('compName').value = c.name;
+  $('compAdd').replaceChildren(...pieces().map(x => button('+ ' + x.name, 'Add ' + x.name, () => change([...c.parts, x]))));
+  $('compParts').replaceChildren(...c.parts.map((x, i) => el('div', { className: 'row' }, el('b', { textContent: i + 1 + '. ' + x.name }),
+    button('↑', `Move ${x.name}, place ${i + 1}, up`, () => swap(i, i - 1), { className: 'icon', disabled: !i }), button('↓', `Move ${x.name}, place ${i + 1}, down`, () => swap(i, i + 1), { className: 'icon', disabled: i === c.parts.length - 1 }),
+    button('×', `Take out ${x.name}, place ${i + 1}`, () => change(c.parts.filter((_, j) => j !== i)), { className: 'icon' }))));
+  $('compNone').hidden = !!c.parts.length; $('compDelete').textContent = sure ? 'Really delete?' : 'Delete';
+}
+$('comps').onclick = () => { $('dMenu').close(); editing = null; drawComps(); $('dComp').showModal(); };
+$('compNew').onclick = () => { newComp('Composition 1', []); $('dComp').scrollTop = 0; };
+$('compName').oninput = e => { const c = comps.find(c => c.id === editing); if (c) { c.name = e.target.value.trim() || 'Composition'; labels(); } };
+$('compName').onchange = keepMarks; // draws nothing: this comes in the middle of a tap on another button, which must stay where it is
+$('compDone').onclick = () => { editing = null; drawComps(); };
+$('compCopy').onclick = () => { const c = comps.find(c => c.id === editing); newComp(c.name + ' 2', c.parts.map(x => ({ ...x }))); };
+$('compDelete').onclick = () => {
+  if (!sure) { sure = true; return drawComps(); }
+  if (S.comp === editing) { select(0, score.bars.length - 1); resync(0, true); }
+  comps = comps.filter(c => c.id !== editing); editing = null; saveMarks();
+};
 
 // ---------- frame ----------
 let lastKeys = '', lastLamp = '';
@@ -725,7 +776,7 @@ async function open(item) {
     score.form = null;
     if (own.form) {
       const part = k => own.parts[k[0]], name = k => part(k)[0] + (k[1] ? ' ' + k[1] : '');
-      score.form = own.form.split(' ').map(k => ({ name: name(k), key: k[0], verse: +k[1] || 1 }));
+      score.form = own.form.split(' ').map(k => ({ name: name(k), key: k[0], from: part(k)[1] - 1, to: part(k)[2] - 1, verse: +k[1] || 1 }));
       score.order = own.form.split(' ').flatMap((k, i) => { const [, a, b] = part(k); return Array.from({ length: b - a + 1 }, (_, j) => ({ bar: a - 1 + j, pass: +k[1] || 1, part: i })); });
       score.strophic = false;
       const seen = new Set();
@@ -734,17 +785,18 @@ async function open(item) {
     $('about').textContent = own.about || '';
   } catch (e) { console.error(e); if (!score) note('This song could not be opened.'); throw e; }
   const old = store.get('s:' + songId, {}), last = score.bars.length - 1;
-  S = { speed: 100, pitch: 0, loop: false, click: false, countIn: false, ramp: false, loopCount: true, list: [], verse: 0, from: 0, to: last, ...old, v: {} };
+  S = { speed: 100, pitch: 0, loop: false, click: false, countIn: false, ramp: false, loopCount: true, comp: null, list: [], verse: 0, from: 0, to: last, ...old, v: {} };
   if (!score.verses.includes(S.verse)) S.verse = 0;
   S.to = clamp(S.to, 0, last); S.from = clamp(S.from, 0, S.to);
-  if (!S.list.every(x => x.from >= 0 && x.from <= x.to && x.to <= last)) S.list = [];
-  if (!S.parts) { S.parts = 1; if (isPart()) S.loop = true; } // bars chosen before a part repeated by itself
   for (const v of score.voices) S.v[v.key] = { on: true, show: true, vol: 1, ...(old.v || {})[v.key] };
-  marks = store.get('m:' + songId, []); voiceGain.forEach(g => g.disconnect()); voiceGain.clear(); voices();
+  marks = store.get('m:' + songId, []); comps = fitComps(store.get('c:' + songId, [])); editing = null;
+  const now = comps.find(c => c.id === S.comp && c.parts.length); S.comp = now?.id || null; S.list = now?.parts || [];
+  if (!S.parts) { S.parts = 1; if (isRun()) S.loop = true; } // bars chosen before a part repeated by itself
+  voiceGain.forEach(g => g.disconnect()); voiceGain.clear(); voices();
   rest = 0; tl = null; sheetIds.clear(); barBoxes = []; posMap = []; $('svg').replaceChildren(); $('sheet').scrollTop = 0; lastTop = null;
   $('title').textContent = score.title; store.set('last', songId);
   retime(); drawVoices(); drawSecs(); dirty = true; $('msg').hidden = view !== 'sheet' || !!tk; engrave();
-  if (db) db.doc('marks/' + songId).get().then(s => { if (no === loadNo && s.exists) { marks = [...(s.data().sections || [])].filter(m => [m, ...(m.list || [])].every(x => x.from <= x.to && x.to <= last)); store.set('m:' + songId, marks); drawSecs(); drawBars(); } }).catch(() => {});
+  if (db) db.doc('marks/' + songId).get().then(s => { if (no === loadNo && s.exists) { marks = [...(s.data().sections || [])].filter(m => m.from <= m.to && m.to <= last); store.set('m:' + songId, marks); syncComps(s.data().comps); drawSecs(); drawBars(); } }).catch(() => {});
 }
 // Outside Claude there is no database: the added songs stay in this browser.
 function keep() { try { localStorage.setItem('pp:library', JSON.stringify(library.map(({ id, title, gz }) => ({ id, title, gz })))); return true; } catch { return false; } }
@@ -804,8 +856,7 @@ $('loopCount').onchange = e => { S.loopCount = e.target.checked; labels(); save(
 $('countIn').onchange = e => { S.countIn = e.target.checked; labels(); save(); };
 $('aDown').onclick = () => select(S.from - 1, S.to); $('aUp').onclick = () => select(Math.min(S.from + 1, S.to), S.to);
 $('bDown').onclick = () => select(S.from, Math.max(S.to - 1, S.from)); $('bUp').onclick = () => select(S.from, S.to + 1);
-$('saveSec').onclick = () => { marks = [...marks, { name: $('secName').value.trim() || (S.list.length ? 'My order' : 'My bars'), from: S.from, to: S.to, ...(S.list.length ? { list: S.list } : {}) }]; $('secName').value = ''; saveMarks(); };
-$('orderX').onclick = () => { playList([]); resync(0, true); };
+$('saveSec').onclick = () => { marks = [...marks, { name: $('secName').value.trim() || 'My bars', from: S.from, to: S.to }]; $('secName').value = ''; saveMarks(); };
 $('allOn').onclick = () => { score.voices.forEach(v => Object.assign(S.v[v.key], { on: true, show: true })); changed(true); };
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 document.querySelectorAll('dialog').forEach(d => d.onclick = e => { if (e.target === d) d.close(); });
